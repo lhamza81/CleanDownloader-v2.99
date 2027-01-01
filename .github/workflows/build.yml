@@ -1,0 +1,82 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack project
+        run: unzip -q CleanBrowser.zip
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Accept Android licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Unit tests
+        working-directory: CleanBrowser
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle :app:testDebugUnitTest --stacktrace 2>&1 | tee test.log
+
+      - name: Show test summary
+        if: always()
+        run: |
+          {
+            echo '### Unit tests'
+            if [ -f CleanBrowser/test.log ]; then
+              tail -n 30 CleanBrowser/test.log
+            else
+              echo 'No test log'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build debug APK (v2.99)
+        working-directory: CleanBrowser
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle assembleDebug --stacktrace 2>&1 | tee build.log
+
+      - name: Show the errors
+        if: failure() && hashFiles('CleanBrowser/build.log') != ''
+        run: |
+          errs=$(grep -E '^e: |What went wrong|Execution failed' -A2 CleanBrowser/build.log | head -60)
+          if [ -z "$errs" ]; then errs=$(tail -n 40 CleanBrowser/build.log); fi
+          {
+            echo '### Build errors'
+            echo '```'
+            echo "$errs"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record version
+        if: success()
+        run: |
+          {
+            echo '### Clean Downloader 2.99'
+            echo 'Debug APK built successfully.'
+            echo ''
+            echo 'To roll back to a previous version: export a backup in Settings, uninstall, install the older APK, then restore the backup.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: CleanDownloader-2.99-debug-apk
+          path: CleanBrowser/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
